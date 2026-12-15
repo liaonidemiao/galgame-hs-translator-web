@@ -95,10 +95,11 @@
             <label class="field col-2">
               <span class="field-label">请求方式</span>
               <select id="requestMode">
+                <option value="auto">自动适配（推荐）</option>
                 <option value="direct">浏览器直连</option>
-                <option value="proxy">本地代理</option>
+                <option value="proxy">仅本地代理</option>
               </select>
-              <span class="field-hint">直连失败时改用 <code>npm start</code> 的代理</span>
+              <span class="field-hint">自动识别代理/直连与 CORS</span>
             </label>
             <label class="field col-4" id="proxyUrlField" hidden>
               <span class="field-label">代理地址</span>
@@ -114,7 +115,7 @@
               <textarea id="extraBody" rows="2" spellcheck="false" placeholder='{"temperature": 0.4, "max_tokens": 4096}'></textarea>
             </label>
           </div>
-          <p class="hint-line">代理模式需要先运行 <code>npm start</code> 并用 <code>http://127.0.0.1:8787</code> 打开本页；直接双击 <code>index.html</code> 时使用浏览器直连。</p>
+          <p class="hint-line">通过 <code>npm start</code> 打开 <code>http://127.0.0.1:8787</code> 时，自动模式会经由 <code>/api/proxy</code> 自动识别系统/环境代理（HTTP/HTTPS/SOCKS5）并在代理与直连间自动回退；静态部署或双击 <code>index.html</code> 时自动回落为浏览器直连。</p>
         </div>
 
         <p id="apiStatus" class="api-status" role="status" aria-live="polite"></p>

@@ -29,7 +29,7 @@
     model: 'deepseek-chat',
     apiKey: '',
     rememberKey: false,
-    requestMode: 'direct',
+    requestMode: 'auto',
     proxyUrl: '/api/proxy',
     extraHeaders: '',
     extraBody: '',
@@ -56,10 +56,53 @@
     errors: [],
     progressDone: 0,
     progressTotal: 0,
+    localProxyAvailable: null,
+    lastRouteLabel: '',
   }
 
   let toastTimer = null
   let saveTimer = null
+  let localProxyProbePromise = null
+
+  function normalizeRequestMode(value) {
+    if (value === 'direct' || value === 'proxy' || value === 'auto') return value
+    return 'auto'
+  }
+
+  async function detectLocalProxy() {
+    if (window.location.protocol === 'file:') {
+      S.localProxyAvailable = false
+      return false
+    }
+    if (S.localProxyAvailable !== null) return S.localProxyAvailable
+    if (localProxyProbePromise) return localProxyProbePromise
+    localProxyProbePromise = (async function () {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 2000)
+      try {
+        const res = await fetch('/healthz', {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          cache: 'no-store',
+          signal: controller.signal,
+        })
+        if (!res.ok) {
+          S.localProxyAvailable = false
+          return false
+        }
+        const data = await res.json().catch(() => null)
+        S.localProxyAvailable = Boolean(data && data.ok && data.proxy !== false)
+        return S.localProxyAvailable
+      } catch {
+        S.localProxyAvailable = false
+        return false
+      } finally {
+        clearTimeout(timer)
+        localProxyProbePromise = null
+      }
+    })()
+    return localProxyProbePromise
+  }
 
   function clampInt(value, fallback, min, max) {
     const number = Number(value)
@@ -183,6 +226,97 @@
     return headers
   }
 
+  async function performSingleRequest(mode, prepared, settings, parentSignal) {
+    const requestSignal = createRequestSignal(parentSignal, REQUEST_TIMEOUT_MS)
+    try {
+      let response
+      try {
+        if (mode === 'proxy') {
+          const proxyUrl = settings.proxyUrl || '/api/proxy'
+          response = await fetch(proxyUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({
+              url: prepared.endpoint,
+              headers: prepared.headers,
+              body: prepared.body,
+              networkMode: 'auto',
+            }),
+            signal: requestSignal.signal,
+          })
+        } else {
+          response = await fetch(prepared.endpoint, {
+            method: 'POST',
+            headers: prepared.headers,
+            body: JSON.stringify(prepared.body),
+            signal: requestSignal.signal,
+          })
+        }
+      } catch (error) {
+        if (error && error.fatal) throw error
+        if (parentSignal.aborted) throw createAbortError()
+        if (requestSignal.timedOut()) {
+          const err = new Error('API 请求超时（' + REQUEST_TIMEOUT_MS / 1000 + ' 秒）')
+          err.canFallback = true
+          throw err
+        }
+        if (mode === 'proxy') {
+          const err = makeFatal('无法连接本地代理：请确认已运行 npm start，并通过 http://127.0.0.1:8787 打开本页。')
+          err.proxyUnavailable = true
+          err.canFallback = true
+          throw err
+        }
+        const err = makeFatal(
+          '网络请求失败：' + (error && error.message ? error.message : 'Failed to fetch') +
+          '。可能是系统代理拦截、节点不通或跨域（CORS）限制；建议运行 npm start 并通过 http://127.0.0.1:8787 打开本页以启用自动网络适配。',
+        )
+        err.canFallback = true
+        throw err
+      }
+
+      let text
+      try {
+        text = await response.text()
+      } catch (error) {
+        if (parentSignal.aborted) throw createAbortError()
+        if (requestSignal.timedOut()) throw new Error('读取 API 响应超时')
+        throw new Error('读取 API 响应失败：' + (error && error.message ? error.message : '未知错误'))
+      }
+
+      let data = null
+      try { data = JSON.parse(text) } catch { /* handled below */ }
+
+      if (!response.ok) {
+        const detail = data ? readApiErrorMessage(data, '') : text.trim().slice(0, 600)
+        const error = new Error('HTTP ' + response.status + (detail ? '：' + detail : ''))
+        error.status = response.status
+        error.fatal = FATAL_STATUSES.has(response.status)
+        if (mode === 'proxy' && (response.status === 404 || response.status === 405)) {
+          error.proxyUnavailable = true
+          error.canFallback = true
+        }
+        throw error
+      }
+      if (!data) {
+        throw new Error('API 返回的不是合法 JSON：' + text.trim().slice(0, 180))
+      }
+
+      if (mode === 'proxy') {
+        const routeKind = response.headers.get('x-galtrans-route')
+        S.lastRouteLabel = routeKind === 'proxy'
+          ? '本地中转·代理'
+          : routeKind === 'direct'
+            ? '本地中转·直连'
+            : '本地中转'
+      } else {
+        S.lastRouteLabel = '浏览器直连'
+      }
+      return core.extractChatContent(data)
+    } finally {
+      requestSignal.dispose()
+    }
+  }
+
   async function requestChat(settings, options, parentSignal) {
     throwIfAborted(parentSignal)
     let prepared
@@ -203,69 +337,39 @@
       throw makeFatal(error && error.message ? error.message : 'API 配置无效')
     }
 
-    if (settings.requestMode === 'proxy' && window.location.protocol === 'file:') {
+    const mode = normalizeRequestMode(settings.requestMode)
+    const isFile = window.location.protocol === 'file:'
+    if (mode === 'proxy' && isFile) {
       throw makeFatal('当前是 file:// 页面，无法使用本地代理。请在项目目录运行 npm start 后打开 http://127.0.0.1:8787 。')
     }
 
-    const requestSignal = createRequestSignal(parentSignal, REQUEST_TIMEOUT_MS)
-    try {
-      let response
-      try {
-        if (settings.requestMode === 'proxy') {
-          const proxyUrl = settings.proxyUrl || '/api/proxy'
-          response = await fetch(proxyUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-            body: JSON.stringify({ url: prepared.endpoint, headers: prepared.headers, body: prepared.body }),
-            signal: requestSignal.signal,
-          })
-        } else {
-          response = await fetch(prepared.endpoint, {
-            method: 'POST',
-            headers: prepared.headers,
-            body: JSON.stringify(prepared.body),
-            signal: requestSignal.signal,
-          })
-        }
-      } catch (error) {
-        if (error && error.fatal) throw error
-        if (parentSignal.aborted) throw createAbortError()
-        if (requestSignal.timedOut()) throw new Error('API 请求超时（' + REQUEST_TIMEOUT_MS / 1000 + ' 秒）')
-        if (settings.requestMode === 'proxy') {
-          throw makeFatal('无法连接本地代理：请确认已运行 npm start，并通过 http://127.0.0.1:8787 打开本页。')
-        }
-        throw makeFatal(
-          '网络请求失败：' + (error && error.message ? error.message : 'Failed to fetch') +
-          '。浏览器直连可能被跨域（CORS）拦截；运行 npm start 后，在“高级 API 选项”里切换为本地代理。',
-        )
-      }
-
-      let text
-      try {
-        text = await response.text()
-      } catch (error) {
-        if (parentSignal.aborted) throw createAbortError()
-        if (requestSignal.timedOut()) throw new Error('读取 API 响应超时')
-        throw new Error('读取 API 响应失败：' + (error && error.message ? error.message : '未知错误'))
-      }
-
-      let data = null
-      try { data = JSON.parse(text) } catch { /* handled below */ }
-
-      if (!response.ok) {
-        const detail = data ? readApiErrorMessage(data, '') : text.trim().slice(0, 600)
-        const error = new Error('HTTP ' + response.status + (detail ? '：' + detail : ''))
-        error.status = response.status
-        error.fatal = FATAL_STATUSES.has(response.status)
-        throw error
-      }
-      if (!data) {
-        throw new Error('API 返回的不是合法 JSON：' + text.trim().slice(0, 180))
-      }
-      return core.extractChatContent(data)
-    } finally {
-      requestSignal.dispose()
+    if (mode === 'direct' || (mode === 'auto' && isFile)) {
+      return performSingleRequest('direct', prepared, settings, parentSignal)
     }
+    if (mode === 'proxy') {
+      return performSingleRequest('proxy', prepared, settings, parentSignal)
+    }
+
+    // Auto mode on http(s)://: prefer local /api/proxy (handles system/env proxy + direct fallback + CORS),
+    // and fall back seamlessly to browser direct on static hosting (or vice versa).
+    const hasLocalProxy = await detectLocalProxy()
+    const order = hasLocalProxy ? ['proxy', 'direct'] : ['direct', 'proxy']
+    let firstError = null
+    for (let index = 0; index < order.length; index += 1) {
+      const candidate = order[index]
+      try {
+        return await performSingleRequest(candidate, prepared, settings, parentSignal)
+      } catch (error) {
+        if (isAbortError(error, parentSignal)) throw error
+        if (candidate === 'proxy' && error && error.proxyUnavailable) {
+          S.localProxyAvailable = false
+        }
+        const canRetryAlternate = index === 0 && error && (error.canFallback || (candidate === 'proxy' && error.status === 502))
+        if (!canRetryAlternate) throw error
+        firstError = error
+      }
+    }
+    throw firstError
   }
 
   function providerPromptOptions(settings) {
@@ -387,7 +491,7 @@
       model: $('model').value.trim(),
       apiKey: $('apiKey').value,
       rememberKey: $('rememberKey').checked,
-      requestMode: $('requestMode').value === 'proxy' ? 'proxy' : 'direct',
+      requestMode: normalizeRequestMode($('requestMode').value),
       proxyUrl: $('proxyUrl').value.trim() || '/api/proxy',
       extraHeaders: $('extraHeaders').value.trim(),
       extraBody: $('extraBody').value.trim(),
@@ -423,7 +527,7 @@
     if (!core.STYLE_OPTIONS.some(item => item.id === settings.style)) settings.style = 'natural'
     if (!core.SOURCE_LANGUAGES.some(item => item.id === settings.sourceLanguage)) settings.sourceLanguage = 'auto'
     if (!core.TARGET_LANGUAGES.some(item => item.id === settings.targetLanguage)) settings.targetLanguage = 'zh-CN'
-    settings.requestMode = settings.requestMode === 'proxy' ? 'proxy' : 'direct'
+    settings.requestMode = normalizeRequestMode(settings.requestMode)
     settings.concurrency = clampInt(settings.concurrency, 3, 1, 16)
     settings.batchLines = clampInt(settings.batchLines, 12, 1, 40)
     settings.retries = clampInt(settings.retries, 2, 0, 5)
@@ -511,14 +615,16 @@
 
   function updateHints() {
     const isFile = window.location.protocol === 'file:'
-    const mode = $('requestMode').value
+    const mode = normalizeRequestMode($('requestMode').value)
     let message = ''
     if (mode === 'proxy' && isFile) {
       message = 'file:// 页面无法使用本地代理：请在项目目录运行 npm start，再打开 http://127.0.0.1:8787 。'
     } else if (isFile) {
-      message = '当前是 file:// 直接打开：浏览器直连需要 API 返回跨域响应头。如果请求被 CORS 拦截，运行 npm start 后改用本地代理。'
+      message = '当前是 file:// 直接打开：仅能使用浏览器直连。如遇系统代理不通或 CORS 拦截，请运行 npm start 后打开 http://127.0.0.1:8787 启用自动代理/直连切换。'
     } else if (mode === 'proxy') {
-      message = '本地代理已启用：请求先发到当前本地服务器，再转发到填写的 API 地址。'
+      message = '本地代理已启用：请求由本地服务器转发，自动识别系统/环境代理并在代理与直连间回退。'
+    } else if (mode === 'direct') {
+      message = '当前为仅浏览器直连：若开着系统代理或遇到跨域（CORS）问题，建议切换为“自动适配”。'
     }
     $('corsHint').textContent = message
     $('corsHint').hidden = !message
@@ -732,7 +838,8 @@
       if (controller.signal.aborted) return
       const ms = Math.round(performance.now() - started)
       const preview = String(reply).trim().replace(/\s+/g, ' ').slice(0, 60)
-      setApiStatus('连接成功（' + ms + ' ms）：' + settings.model + (preview ? ' · ' + preview : ''), 'ok')
+      const routeSuffix = S.lastRouteLabel ? ' · ' + S.lastRouteLabel : ''
+      setApiStatus('连接成功（' + ms + ' ms' + routeSuffix + '）：' + settings.model + (preview ? ' · ' + preview : ''), 'ok')
     } catch (error) {
       if (controller.signal.aborted) return
       setApiStatus('连接失败：' + (error && error.message ? error.message : '未知错误'), 'error')
