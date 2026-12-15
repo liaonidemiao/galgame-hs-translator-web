@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Galgame HS Translator">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5b5bf5"/>
+      <stop offset="1" stop-color="#e95ca9"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="17" fill="url(#bg)"/>
+  <path d="M16 19h25a7 7 0 0 1 7 7v5a7 7 0 0 1-7 7H27l-8 6v-6h-3a7 7 0 0 1-7-7v-5a7 7 0 0 1 7-7Z" fill="#fff" fill-opacity=".96"/>
+  <path d="M24 25h13M24 32h8" stroke="#5651d8" stroke-width="3.2" stroke-linecap="round"/>
+  <circle cx="48" cy="45" r="10" fill="#fff" fill-opacity=".78"/>
+  <path d="M48 39v12M42 45h12" stroke="#dd5e9e" stroke-width="3.2" stroke-linecap="round"/>
+</svg>

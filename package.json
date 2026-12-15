@@ -1,0 +1,27 @@
+{
+  "name": "galgame-hs-translator-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Galgame HS Translator — a static, zero-build web workbench for translating visual novel and adult HS text with any OpenAI-compatible model API.",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs --port 8787",
+    "test": "node --test",
+    "check": "node --check src/core.js && node --check src/app.js && node --check server.mjs"
+  },
+  "keywords": [
+    "galgame",
+    "visual-novel",
+    "translation",
+    "localization",
+    "hs-translation",
+    "openai-compatible",
+    "static-web",
+    "vanilla-js"
+  ],
+  "license": "MIT"
+}

@@ -1,0 +1,12 @@
+.git
+.github
+node_modules
+docs
+tests
+*.log
+.env
+.env.*
+.DS_Store
+Thumbs.db
+.e2e-web
+.chrome-*

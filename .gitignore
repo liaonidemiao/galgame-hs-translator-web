@@ -1,0 +1,27 @@
+# Dependencies (the project intentionally has none)
+node_modules/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Build and test output
+dist/
+coverage/
+*.log
+*.tsbuildinfo
+.cache/
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local browser/e2e scratch files
+.playwright/
+.chrome-*/
+.e2e-web/

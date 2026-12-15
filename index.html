@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#5b5bf5">
+  <meta name="description" content="Galgame HS Translator：纯静态的视觉小说翻译工作台，支持多模型 API、并发翻译、术语表、文风预设与逐行对齐。">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' http: https:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Galgame HS Translator · 本地 AI 视觉小说翻译工作台</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./src/styles.css">
+  <script src="./src/core.js" defer></script>
+  <script src="./src/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="./index.html" aria-label="Galgame HS Translator 首页">
+        <span class="brand-mark" aria-hidden="true">HS</span>
+        <span class="brand-text">
+          <strong>Galgame HS Translator</strong>
+          <span>视觉小说本地化工作台</span>
+        </span>
+      </a>
+      <div class="topbar-actions">
+        <span class="mode-pill"><i></i>纯静态 · 本地运行</span>
+        <button id="themeToggle" class="icon-btn" type="button" title="切换主题" aria-label="切换主题：自动">
+          <span id="themeIcon" aria-hidden="true">◐</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow">VISUAL NOVEL LOCALIZATION WORKBENCH</p>
+          <h1>Galgame <span class="gradient-text">HS</span> 翻译工作台</h1>
+          <p class="lede">逐行对齐、并发请求、术语表与文风预设。任何兼容 OpenAI Chat Completions 的模型都能接入，打开网页即可开始。</p>
+        </div>
+        <div class="hero-stats" aria-label="能力概览">
+          <div class="stat"><strong>∞</strong><span>行数不限</span></div>
+          <div class="stat"><strong>16</strong><span>并发线程</span></div>
+          <div class="stat"><strong>0</strong><span>依赖 · 即开即用</span></div>
+        </div>
+      </section>
+
+      <section class="card settings-card" aria-labelledby="api-section-title">
+        <div class="card-head">
+          <div>
+            <h2 id="api-section-title">模型 API</h2>
+            <p>填入你自己的模型服务商与 Key。所有配置只保存在当前浏览器。</p>
+          </div>
+          <div class="card-head-actions">
+            <button id="testApiBtn" class="btn ghost" type="button">测试连接</button>
+          </div>
+        </div>
+
+        <div class="grid api-grid">
+          <label class="field col-2">
+            <span class="field-label">服务商</span>
+            <select id="provider" autocomplete="off"></select>
+          </label>
+          <label class="field col-4">
+            <span class="field-label">API 地址</span>
+            <input id="endpoint" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1">
+            <span class="field-hint">填到 <code>/v1</code> 或完整 <code>/chat/completions</code> 均可</span>
+          </label>
+          <label class="field col-3">
+            <span class="field-label">模型 ID</span>
+            <input id="model" type="text" list="modelPresets" autocomplete="off" spellcheck="false" placeholder="例如 deepseek-chat">
+            <datalist id="modelPresets"></datalist>
+            <span class="field-hint" id="providerHint">模型名以你的账号可用列表为准</span>
+          </label>
+          <label class="field col-3">
+            <span class="field-label">API Key</span>
+            <span class="secret-wrap">
+              <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-... / 本地模型可留空">
+              <button id="toggleKeyBtn" class="secret-toggle" type="button" aria-label="显示 API Key">显示</button>
+            </span>
+            <span class="field-hint">仅保存在本机浏览器，不会发给本工具服务器</span>
+          </label>
+        </div>
+
+        <div class="inline-options">
+          <label class="checkbox-label">
+            <input id="rememberKey" type="checkbox">
+            <span>在此浏览器记住 API Key（推荐仅在自己的电脑上开启）</span>
+          </label>
+          <button id="advancedApiToggle" class="text-btn" type="button" aria-expanded="false" aria-controls="advancedApi">高级 API 选项 <span aria-hidden="true">▾</span></button>
+        </div>
+
+        <div id="advancedApi" class="advanced-panel" hidden>
+          <div class="grid api-grid">
+            <label class="field col-2">
+              <span class="field-label">请求方式</span>
+              <select id="requestMode">
+                <option value="direct">浏览器直连</option>
+                <option value="proxy">本地代理</option>
+              </select>
+              <span class="field-hint">直连失败时改用 <code>npm start</code> 的代理</span>
+            </label>
+            <label class="field col-4" id="proxyUrlField" hidden>
+              <span class="field-label">代理地址</span>
+              <input id="proxyUrl" type="text" autocomplete="off" spellcheck="false" placeholder="/api/proxy">
+              <span class="field-hint">通过本地服务器打开页面时保持 <code>/api/proxy</code> 即可</span>
+            </label>
+            <label class="field col-3">
+              <span class="field-label">额外请求头（JSON，可选）</span>
+              <textarea id="extraHeaders" rows="2" spellcheck="false" placeholder='{"HTTP-Referer": "https://example.com"}'></textarea>
+            </label>
+            <label class="field col-3">
+              <span class="field-label">额外请求参数（JSON，可选）</span>
+              <textarea id="extraBody" rows="2" spellcheck="false" placeholder='{"temperature": 0.4, "max_tokens": 4096}'></textarea>
+            </label>
+          </div>
+          <p class="hint-line">代理模式需要先运行 <code>npm start</code> 并用 <code>http://127.0.0.1:8787</code> 打开本页；直接双击 <code>index.html</code> 时使用浏览器直连。</p>
+        </div>
+
+        <p id="apiStatus" class="api-status" role="status" aria-live="polite"></p>
+        <p id="corsHint" class="hint-line cors-hint" hidden></p>
+      </section>
+
+      <section class="card settings-card" aria-labelledby="trans-section-title">
+        <div class="card-head">
+          <div>
+            <h2 id="trans-section-title">翻译参数</h2>
+            <p>提高并发可以加速大批量文本，但请留意模型服务商的速率限制。</p>
+          </div>
+        </div>
+
+        <div class="grid trans-grid">
+          <label class="field">
+            <span class="field-label">原文语言</span>
+            <select id="sourceLanguage"></select>
+          </label>
+          <label class="field">
+            <span class="field-label">目标语言</span>
+            <select id="targetLanguage"></select>
+          </label>
+          <label class="field">
+            <span class="field-label">文风</span>
+            <select id="style"></select>
+          </label>
+          <label class="field">
+            <span class="field-label">并发线程</span>
+            <input id="concurrency" type="number" min="1" max="16" step="1" value="3">
+          </label>
+          <label class="field">
+            <span class="field-label">每批行数</span>
+            <input id="batchLines" type="number" min="1" max="40" step="1" value="12">
+          </label>
+          <label class="field">
+            <span class="field-label">失败重试</span>
+            <input id="retries" type="number" min="0" max="5" step="1" value="2">
+          </label>
+          <label class="field custom-style-field" id="customStyleField" hidden>
+            <span class="field-label">自定义文风</span>
+            <textarea id="customStyle" rows="2" placeholder="例如：第一人称旁白带一点慵懒感，女主角保持敬语，喘息和拟声词贴近原文。"></textarea>
+          </label>
+        </div>
+
+        <details class="details-panel" id="glossaryPanel">
+          <summary>术语表 <span id="glossaryCount" class="count-badge">0 条</span></summary>
+          <p class="details-hint">每行一条，写成 <code>原文=译文</code>；以 <code>#</code> 开头的行会被忽略。最多读取 500 条。</p>
+          <textarea id="glossary" rows="5" spellcheck="false" placeholder="雪乃=雪乃&#10;先輩=前辈&#10;お兄ちゃん=哥哥"></textarea>
+        </details>
+      </section>
+
+      <section class="workspace" aria-labelledby="workspace-title">
+        <h2 id="workspace-title" class="sr-only">翻译工作区</h2>
+
+        <div class="card run-bar">
+          <div class="run-actions">
+            <button id="startBtn" class="btn primary big" type="button">
+              <span class="btn-icon" aria-hidden="true">▶</span><span id="startLabel">开始翻译</span>
+            </button>
+            <button id="cancelBtn" class="btn danger" type="button" hidden>取消</button>
+            <button id="retryFailedBtn" class="btn ghost" type="button" hidden>重试失败行</button>
+            <button id="sampleBtn" class="btn ghost subtle" type="button">载入示例</button>
+          </div>
+          <div class="run-summary">
+            <div class="progress-head">
+              <span id="progressText">等待原文</span>
+              <span id="progressPercent">0%</span>
+            </div>
+            <div class="progress-track" role="progressbar" aria-label="翻译进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressBar">
+              <span id="progressFill"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="editor-grid">
+          <article class="card editor-card">
+            <div class="editor-head">
+              <div class="editor-title">
+                <span class="editor-glyph source-glyph" aria-hidden="true">原</span>
+                <div>
+                  <h3>原文</h3>
+                  <span class="editor-sub" id="sourceMeta">0 行 · 0 字</span>
+                </div>
+              </div>
+              <span class="chip">一行一段</span>
+            </div>
+            <textarea id="sourceText" class="source-area" spellcheck="false" placeholder="把 Galgame 对话、旁白或 HS 场景文本粘贴到这里。&#10;&#10;一行一段，空行会保留；也可以把 .txt / .jsonl 文件拖进来。"></textarea>
+            <div class="editor-foot">
+              <div class="editor-foot-left">
+                <button id="loadFileBtn" class="btn small subtle" type="button">载入文件</button>
+                <button id="clearSourceBtn" class="btn small subtle" type="button">清空</button>
+              </div>
+              <span class="hint">空行不发送给模型</span>
+            </div>
+          </article>
+
+          <article class="card editor-card">
+            <div class="editor-head">
+              <div class="editor-title">
+                <span class="editor-glyph target-glyph" aria-hidden="true">译</span>
+                <div>
+                  <h3>译文</h3>
+                  <span class="editor-sub" id="outputMeta">尚未翻译</span>
+                </div>
+              </div>
+              <span class="chip" id="routeChip">自动选择模型</span>
+            </div>
+            <textarea id="outputText" class="output-area" readonly spellcheck="false" placeholder="译文会逐批显示在这里……"></textarea>
+            <div class="editor-foot">
+              <div class="editor-foot-left">
+                <button id="copyBtn" class="btn small subtle" type="button" disabled>复制译文</button>
+                <button id="downloadTxtBtn" class="btn small subtle" type="button" disabled>下载 TXT</button>
+                <button id="downloadJsonlBtn" class="btn small subtle" type="button" disabled>下载 JSONL</button>
+              </div>
+              <span class="hint" id="saveHint">逐行与原文对齐</span>
+            </div>
+          </article>
+        </div>
+
+        <div id="errorCard" class="card error-card" hidden>
+          <div class="error-head">
+            <div>
+              <h3 id="errorTitle">部分行没有拿到译文</h3>
+              <p>其他行已经正常保留。修正接口或模型问题后可以只重试失败行。</p>
+            </div>
+            <button id="dismissErrorsBtn" class="btn small subtle" type="button">收起</button>
+          </div>
+          <ul id="errorList" class="error-list"></ul>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <p><strong>Galgame HS Translator</strong> · 纯前端开源项目 · MIT License</p>
+        <p>文本只会发送给你配置的模型 API。<span class="dot-sep">·</span> 通过 <code>npm start</code> 启用本地代理</p>
+      </footer>
+    </main>
+  </div>
+
+  <input id="fileInput" class="sr-only" type="file" accept=".txt,.jsonl,.json,.md,text/plain,application/json">
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
